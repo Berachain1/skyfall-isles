@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skyfall Isles — a floating voxel sandbox</title>
+    <meta name="description" content="Six sky crystals hang over the void. Stone only binds within three blocks of island rock. Build bridges that fall." />
+    <link rel="stylesheet" href="src/ui.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <div id="ui">
+      <div id="vignette"></div>
+
+      <!-- ---------------------------------------------------------------- HUD -->
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="hud-panel wordmark">
+            <span class="sigil">✦</span>
+            <div>
+              <b>SKYFALL ISLES</b>
+              <span>every bridge is a lease</span>
+            </div>
+          </div>
+
+          <div class="hud-panel goal">
+            <span class="label">Sky crystals</span>
+            <div class="pips" id="pips"></div>
+            <b class="count" id="crystal-count">0 / 6</b>
+          </div>
+
+          <div class="hud-panel stats">
+            <div class="stat">
+              <span class="label">Score</span>
+              <b id="score">0</b>
+            </div>
+            <div class="stat">
+              <span class="label">Skyfall in</span>
+              <b id="clock">7:00</b>
+            </div>
+          </div>
+        </div>
+
+        <div id="reticle">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <circle class="reticle-ring" cx="24" cy="24" r="13" />
+            <circle class="reticle-arc" id="mine-arc" cx="24" cy="24" r="13" />
+            <circle class="reticle-dot" cx="24" cy="24" r="1.6" />
+          </svg>
+          <span id="reticle-mode"></span>
+        </div>
+
+        <div id="danger" class="hidden">
+          <span class="amber-dot"></span>
+          <span id="danger-text">Loose stone</span>
+        </div>
+
+        <div id="hotbar">
+          <div class="slot" data-slot="0">
+            <span class="key">1</span>
+            <span class="swatch slate"></span>
+            <span class="slot-name">Slate</span>
+            <span class="slot-count" data-count="0">0</span>
+          </div>
+          <div class="slot" data-slot="1">
+            <span class="key">2</span>
+            <span class="swatch chalk"></span>
+            <span class="slot-name">Chalk</span>
+            <span class="slot-count" data-count="1">0</span>
+          </div>
+          <div class="slot" data-slot="2">
+            <span class="key">3</span>
+            <span class="swatch cloud"></span>
+            <span class="slot-name">Cloudstone</span>
+            <span class="slot-count" data-count="2">0</span>
+          </div>
+          <div class="slot" data-slot="3">
+            <span class="key">4</span>
+            <span class="swatch ember"></span>
+            <span class="slot-name">Ember</span>
+            <span class="slot-count" data-count="3">0</span>
+          </div>
+        </div>
+
+        <p id="hint">Mine with left click · build with right click · <b>the amber stone is falling</b></p>
+        <div id="toasts"></div>
+      </div>
+
+      <!-- -------------------------------------------------------------- TITLE -->
+      <div id="title" class="screen">
+        <div class="title-veil"></div>
+        <div class="title-layout">
+          <div class="title-card">
+            <p class="kicker">A floating-island voxel sandbox</p>
+            <h1>Skyfall <em>Isles</em></h1>
+            <p class="tagline">
+              Six crystals drifted out into the broken sky. Reach them on bridges you build yourself —
+              and never stop moving on them.
+            </p>
+            <div class="rule-card">
+              <span class="rule-tag">The binding rule</span>
+              <p>
+                Stone holds only within <b>three blocks</b> of island rock. Build further and it glows
+                amber, ticks faster and faster, then falls away into the clouds.
+              </p>
+            </div>
+            <button id="play" class="primary">Begin a run <span>→</span></button>
+            <p class="best" id="best-line">Best run — no score yet</p>
+          </div>
+
+          <div class="title-facts">
+            <div class="fact">
+              <span class="fact-num">06</span>
+              <span>sky crystals to recover before the isles give out</span>
+            </div>
+            <div class="fact">
+              <span class="fact-num">07:00</span>
+              <span>minutes of sky left. Fall, or run out of time, and the run ends</span>
+            </div>
+            <ul class="keys">
+              <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>move</span></li>
+              <li><kbd>Shift</kbd><span>sprint a lease</span></li>
+              <li><kbd>Space</kbd><span>jump one block</span></li>
+              <li><kbd>Mouse</kbd><span>look, mine, build</span></li>
+              <li><kbd>1</kbd>–<kbd>4</kbd><span>choose stone</span></li>
+              <li><kbd>M</kbd><kbd>Esc</kbd><span>mute · pause</span></li>
+            </ul>
+            <p class="credit">An original sandbox · painted, meshed and scored in the browser</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- -------------------------------------------------------------- PAUSE -->
+      <div id="pause" class="screen hidden">
+        <div class="pause-card">
+          <p class="kicker">Held in the air</p>
+          <h2>Paused</h2>
+          <p>The isles wait, but your bridges do not.</p>
+          <p class="best">Loose blocks keep counting down while you pause.</p>
+          <button id="resume" class="primary">Back to the run</button>
+          <button id="quit" class="ghost">Abandon run</button>
+        </div>
+      </div>
+
+      <!-- ---------------------------------------------------------------- END -->
+      <div id="end" class="screen hidden">
+        <div class="end-card">
+          <p class="kicker" id="end-kicker">The sky took you</p>
+          <h2 id="end-title">Fallen</h2>
+          <p class="end-sub" id="end-sub">You stepped onto stone that had already let go.</p>
+          <div class="score-rows">
+            <div><span>Crystals</span><b id="end-crystals">0 / 6</b></div>
+            <div><span>Blocks placed</span><b id="end-blocks">0</b></div>
+            <div><span>Time left</span><b id="end-time">0:00</b></div>
+            <div class="total"><span>Score</span><b id="end-score">0</b></div>
+            <div class="muted"><span>Best</span><b id="end-best">0</b></div>
+          </div>
+          <button id="retry" class="primary">Run it again</button>
+          <p class="best">or press <kbd>R</kbd></p>
+        </div>
+      </div>
+
+      <div id="loading" class="screen">
+        <div class="loading-card">
+          <span class="sigil big">✦</span>
+          <p>Raising the isles…</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>
