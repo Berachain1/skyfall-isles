@@ -1,8 +1,10 @@
 // The thin layer of DOM over the world: shard count, score, loose-rock warning,
 // the block belt and the screens on either side of a run.
 import { BLOCKS } from './blocks.js';
+import { CRYSTAL_TOTAL } from './world.js';
 
 const SCREENS = ['title', 'pause', 'lose', 'win'];
+const MAX_TOASTS = 4;
 
 export class Hud {
   constructor(placeables, worldSeed) {
@@ -18,6 +20,11 @@ export class Hud {
     this.hotbar = document.getElementById('hotbar');
     this.seedLabel = document.getElementById('seed-label');
     if (this.seedLabel) this.seedLabel.textContent = String(worldSeed);
+    // Every element that quotes the stored best score, on the title screen and
+    // both end screens.
+    this.bestLabels = Array.from(document.querySelectorAll('[data-best]'));
+    this.lastScore = 0;
+    this.pulseTimer = 0;
 
     this.slots = [];
     placeables.forEach((id, index) => {
@@ -38,13 +45,27 @@ export class Hud {
     }
   }
 
-  setCrystals(count, total = 6) {
+  setCrystals(count, total = CRYSTAL_TOTAL) {
     this.pips.forEach((pip, index) => pip.classList.toggle('lit', index < count));
     this.crystalCount.textContent = `${count} / ${total}`;
   }
 
   setScore(value) {
-    this.score.textContent = String(Math.floor(value)).padStart(4, '0');
+    const shown = Math.floor(value);
+    if (shown !== this.lastScore) {
+      // A single short flash, so a shard or a placed block registers without
+      // the number ever becoming a distraction.
+      this.score.classList.remove('pulse');
+      void this.score.offsetWidth;
+      this.score.classList.add('pulse');
+      this.lastScore = shown;
+    }
+    this.score.textContent = String(shown).padStart(4, '0');
+  }
+
+  setBest(value) {
+    const text = value > 0 ? String(Math.floor(value)) : '—';
+    for (const el of this.bestLabels) el.textContent = text;
   }
 
   setClock(seconds) {
@@ -54,9 +75,11 @@ export class Hud {
     this.clock.textContent = `${minutes}:${String(rest).padStart(2, '0')}`;
   }
 
-  setLoose(count) {
+  // `urgency` comes from the crumble rule: the chip starts to hammer once a
+  // loose block has less than a second left, however few blocks are loose.
+  setLoose(count, urgency = 0) {
     this.looseChip.classList.toggle('active', count > 0);
-    this.looseChip.classList.toggle('urgent', count > 6);
+    this.looseChip.classList.toggle('urgent', urgency > 0.55 || count > 12);
     this.looseCount.textContent = String(count);
   }
 
@@ -74,6 +97,9 @@ export class Hud {
   }
 
   toast(text, tone = '') {
+    // Old messages go first: four is as much as the middle of the screen can
+    // hold before it starts hiding the bridge you are walking on.
+    while (this.toasts.children.length >= MAX_TOASTS) this.toasts.firstChild.remove();
     const el = document.createElement('div');
     el.className = `toast ${tone}`;
     el.textContent = text;
@@ -98,7 +124,7 @@ export class Hud {
     const crystalsEl = document.getElementById(`${prefix}-crystals`);
     const timeEl = document.getElementById(`${prefix}-time`);
     if (scoreEl) scoreEl.textContent = String(Math.floor(score));
-    if (crystalsEl) crystalsEl.textContent = `${crystals} / 6`;
+    if (crystalsEl) crystalsEl.textContent = `${crystals} / ${CRYSTAL_TOTAL}`;
     if (timeEl) {
       const total = Math.max(0, Math.floor(time));
       timeEl.textContent = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;

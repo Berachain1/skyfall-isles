@@ -4,8 +4,11 @@ export class AudioKit {
   constructor() {
     this.ctx = null;
     this.master = null;
+    this.volume = 0.55;
     this.muted = false;
     this.wind = null;
+    this.tension = null;
+    this.tensionLevel = -1;
     this.lastWarn = 0;
   }
 
@@ -22,6 +25,7 @@ export class AudioKit {
     this.master.connect(this.ctx.destination);
     this.noiseBuffer = this.makeNoise(2);
     this.startWind();
+    this.startTension();
     return this.ctx;
   }
 
@@ -71,9 +75,44 @@ export class AudioKit {
     this.wind = { gain, filter };
   }
 
+  // A low two-note drone that sits silent under a calm bridge and swells when
+  // rock above or beside you is about to go. One voice, no per-block sound.
+  startTension() {
+    const ctx = this.ctx;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 320;
+    filter.Q.value = 3.5;
+    for (const freq of [55, 82.5, 110.3]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = freq;
+      osc.connect(filter);
+      osc.start();
+    }
+    filter.connect(gain);
+    gain.connect(this.master);
+    this.tension = { gain, filter };
+  }
+
+  // level 0..1, with a little hysteresis so a single block being placed does
+  // not make the drone flicker.
+  setTension(level) {
+    if (!this.tension || !this.ctx) return;
+    const target = Math.max(0, Math.min(1, level));
+    if (Math.abs(target - this.tensionLevel) < 0.06) return;
+    this.tensionLevel = target;
+    const now = this.ctx.currentTime;
+    this.tension.gain.gain.cancelScheduledValues(now);
+    this.tension.gain.gain.setTargetAtTime(target * 0.05, now, 0.18);
+    this.tension.filter.frequency.setTargetAtTime(240 + target * 620, now, 0.2);
+  }
+
   setMuted(muted) {
     this.muted = muted;
-    if (this.master) this.master.gain.value = muted ? 0 : 0.55;
+    if (this.master) this.master.gain.value = muted ? 0 : this.volume;
   }
 
   tone(freq, duration, type = 'sine', volume = 0.2, glide = 0, delay = 0) {

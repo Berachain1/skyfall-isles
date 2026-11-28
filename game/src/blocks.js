@@ -31,6 +31,14 @@ export const TILE = 16;
 export const ATLAS_COLS = 4;
 export const ATLAS_ROWS = 4;
 
+// A stable per-voxel brightness wobble (0.955 to 1.045). Two neighbouring
+// blocks of the same material never share a shade, so a long slate wall reads
+// as stacked stone instead of one flat sheet of colour.
+export function blockGrain(x, y, z) {
+  const h = Math.imul(x * 374761393 + y * 668265263 + z * 1274126177, 1274126177) >>> 0;
+  return 0.955 + ((h >>> 24) / 255) * 0.09;
+}
+
 function speckle(ctx, rng, colors, count, size = 1) {
   for (let i = 0; i < count; i += 1) {
     ctx.fillStyle = colors[Math.floor(rng() * colors.length)];
@@ -215,7 +223,7 @@ export function tileRect(tile) {
 }
 
 export function faceTile(id, up) {
-  const def = BLOCKS[id];
+  const def = BLOCKS[id] ?? BLOCKS[SLATE];
   if (!def) return 3;
   if (up > 0) return def.top;
   if (up < 0) return def.bottom;

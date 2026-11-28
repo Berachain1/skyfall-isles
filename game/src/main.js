@@ -2,7 +2,7 @@
 // The world, the body and the crumbling rule live in their own modules; this
 // file wires them to the keyboard, the HUD and the screens.
 import * as THREE from '../vendor/three.min.js';
-import { World, SAFE_STEPS, packKey, unpackKey } from './world.js';
+import { World, SAFE_STEPS, CRYSTAL_TOTAL, packKey, unpackKey } from './world.js';
 import { View } from './render.js';
 import { Player } from './player.js';
 import { Crumble, PLACE_FUSE } from './crumble.js';
@@ -35,7 +35,6 @@ let mining = false;
 let placing = false;
 let breakCooldown = 0;
 let placeCooldown = 0;
-let wasOnGround = false;
 let muted = false;
 let winAt = 0;
 let time = 0;
@@ -44,7 +43,11 @@ let hintStage = 0;
 let shotCamera = null;
 let shotReadyFrames = 0;
 let looseToasted = false;
+let voidWarned = false;
+let best = 0;
 let lockAcquiredAt = 0;
+let skipFirstLook = false;
+const BEST_KEY = 'skyfall-isles.best';
 const input = { forward: false, back: false, left: false, right: false, jump: false, sprint: false };
 
 const hooks = {
@@ -92,7 +95,6 @@ function freshWorld() {
   elapsedShown = -1;
   winAt = 0;
   looseToasted = false;
-  wasOnGround = false;
   hud.setCrystals(0);
   hud.setScore(0);
   hud.setClock(0);
@@ -158,6 +160,8 @@ function resumeRun() {
 function endRun(won) {
   if (mode !== 'playing' && mode !== 'won') return;
   if (won) {
+    // Every second spent aloft after the last shard eats into the bonus, so the
+    // fastest crossing, not the safest one, is the one worth replaying.
     const bonus = 500 + Math.max(0, 900 - Math.floor(elapsed) * 3);
     score += bonus;
     hud.setScore(score);
@@ -165,35 +169,61 @@ function endRun(won) {
     hud.showScreen('win');
     mode = 'won';
     audio.won();
-    hud.toast(`all six shards · +${bonus}`, '');
+    hud.toast(`all ${CRYSTAL_TOTAL} shards · +${bonus}`, '');
   } else {
     hud.setStats('lose', score, crystals, elapsed);
     hud.showScreen('lose');
     mode = 'lost';
     audio.lose();
   }
+  recordBest();
   hud.toggleHud(true);
   resetInput();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
 
+// Best score survives a reload: it is the only thing this game ever writes, and
+// it makes a second run a chase instead of a replay.
+function loadBest() {
+  try {
+    const stored = Number(window.localStorage.getItem(BEST_KEY));
+    return Number.isFinite(stored) && stored > 0 ? stored : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function recordBest() {
+  if (Math.floor(score) <= best) return;
+  best = Math.floor(score);
+  hud.setBest(best);
+  try {
+    window.localStorage.setItem(BEST_KEY, String(best));
+  } catch {
+    /* private browsing: the run still counts, it just will not be remembered */
+  }
+  hud.toast(`new best · ${best}`, '');
+}
+
 /* ------------------------------ interaction ------------------------------ */
 
-function mineOnce() {
+// One block broken, whether from a single click or from holding the button. Both
+// paths share this so a held pick never behaves differently from a tapped one.
+function breakBlock() {
   const hit = player.raycast(world);
-  if (!hit) return;
+  if (!hit) return false;
   const id = world.get(hit.x, hit.y, hit.z);
-  if (!id) return;
+  if (!id) return false;
   const key = packKey(hit.x, hit.y, hit.z);
   const wasNaturalRim = world.natural.has(key) && world.isRim(hit.x, hit.z);
   world.set(hit.x, hit.y, hit.z, AIR);
   view.debris.spawn(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, BLOCKS[id].tone, 7, 4.5, 0.36);
   audio.breakBlock(BLOCKS[id].pitch);
   view.addShake(0.03);
+  // Rock taken from an island's brittle rim shakes its neighbours loose.
   if (wasNaturalRim) crumble.fractureAround(hit.x, hit.y, hit.z);
   crumble.recompute(PLACE_FUSE);
-  mining = true;
-  breakCooldown = 0.2;
+  return true;
 }
 
 // Aiming at the outer lip of a block lays the next one flat at the same level,
@@ -224,23 +254,31 @@ function placementCell(hit) {
   return { x: hit.x + hit.nx, y: hit.y + hit.ny, z: hit.z + hit.nz };
 }
 
-function placeOnce() {
+function placeBlock() {
   const hit = player.raycast(world);
-  if (!hit) return;
-  if (hit.dist > 6.2) return;
-  const cell = placementCell(hit);
-  const { x, y, z } = cell;
-  if (world.isSolid(x, y, z)) return;
-  if (player.overlapsVoxel(x, y, z)) return;
-  const id = PLACEABLE[selected];
-  world.set(x, y, z, id);
+  if (!hit || hit.dist > 6.2) return false;
+  const { x, y, z } = placementCell(hit);
+  if (world.isSolid(x, y, z)) return false;
+  if (player.overlapsVoxel(x, y, z)) return false;
+  world.set(x, y, z, PLACEABLE[selected]);
   blocksPlaced += 1;
   score += 5;
   hud.setScore(score);
   audio.place();
   view.sparks.burst(new THREE.Vector3(x + 0.5, y + 1, z + 0.5), 0xffe0b8, 2, 1.2, 2, 0.9, 0.4);
   crumble.recompute(PLACE_FUSE);
+  return true;
+}
+
+function mineOnce() {
+  mining = true;
+  breakBlock();
+  breakCooldown = 0.2;
+}
+
+function placeOnce() {
   placing = true;
+  placeBlock();
   placeCooldown = 0.16;
 }
 
@@ -261,8 +299,8 @@ function collectNearbyCrystals() {
       view.debris.spawn(crystal.x, crystal.y, crystal.z, '#a9fff1', 8, 4, 0.25);
       view.addShake(0.05);
       audio.collect();
-      hud.toast(`sky crystal ${crystals} / 6 · +250`, '');
-      if (crystals === 6) {
+      hud.toast(`sky crystal ${crystals} / ${CRYSTAL_TOTAL} · +250`, '');
+      if (crystals >= CRYSTAL_TOTAL) {
         winAt = time + 1.5;
         hud.setHint('');
       } else if (crystals === 3) {
@@ -295,53 +333,55 @@ function lookAngles(from, to) {
 
 let last = performance.now();
 
-function frame(now) {
-  const dt = Math.min(0.05, Math.max(0.0001, (now - last) / 1000));
-  last = now;
+// One tick of the game proper: physics, the crumbling rule, shard pickup, scoring
+// and the HUD, all on the game's own clock. Rendering waits in frame(), so a dev
+// harness can step the world without waiting on a slow software renderer.
+function simulate(dt) {
   time += dt;
 
   if (mode === 'playing') {
     elapsed += dt;
     player.update(dt, input, world);
 
-    if (!wasOnGround && player.onGround && player.vel.y <= 0.01) audio.land();
-    wasOnGround = player.onGround;
+    if (player.justJumped) audio.jump();
+    if (player.justLanded) {
+      audio.land();
+      const impact = player.landImpact;
+      if (impact > 0.1) {
+        view.addShake(0.02 + impact * 0.06);
+        view.sparks.burst(
+          new THREE.Vector3(player.pos.x, player.pos.y + 0.08, player.pos.z),
+          0xcfc2ae,
+          Math.round(4 + impact * 10),
+          1.6 + impact * 2.4,
+          5,
+          0.86,
+          0.55,
+        );
+      }
+    }
+    if (player.onGround) voidWarned = false;
+    else if (!voidWarned && player.vel.y < -0.5 && player.overVoid(world)) {
+      voidWarned = true;
+      hud.toast('nothing below but dusk', 'warn');
+    }
 
     crumble.update(dt);
     view.updateChunks(world);
 
+    // Holding either button repeats through the very same one-block helpers as a
+    // single click, so break particles, rim fractures and the score always agree.
     if (mining) {
       breakCooldown -= dt;
       if (breakCooldown <= 0) {
-        const hit = player.raycast(world);
-        if (hit) {
-          const id = world.get(hit.x, hit.y, hit.z);
-          if (id) {
-            world.set(hit.x, hit.y, hit.z, AIR);
-            view.debris.spawn(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, BLOCKS[id].tone, 5, 4, 0.32);
-            audio.breakBlock(BLOCKS[id].pitch);
-            crumble.recompute(PLACE_FUSE);
-          }
-        }
+        breakBlock();
         breakCooldown = 0.2;
       }
     }
     if (placing) {
       placeCooldown -= dt;
       if (placeCooldown <= 0) {
-        const hit = player.raycast(world);
-        if (hit && hit.dist <= 6.2) {
-          const cell = placementCell(hit);
-          const { x, y, z } = cell;
-          if (!world.isSolid(x, y, z) && !player.overlapsVoxel(x, y, z)) {
-            world.set(x, y, z, PLACEABLE[selected]);
-            blocksPlaced += 1;
-            score += 5;
-            hud.setScore(score);
-            audio.place();
-            crumble.recompute(PLACE_FUSE);
-          }
-        }
+        placeBlock();
         placeCooldown = 0.16;
       }
     }
@@ -365,7 +405,9 @@ function frame(now) {
     if (player.pos.y < -30) endRun(false);
 
     // HUD
-    hud.setLoose(crumble.loose.size);
+    const urgency = crumble.urgency();
+    hud.setLoose(crumble.loose.size, urgency);
+    audio.setTension(crumble.loose.size === 0 ? 0 : 0.3 + urgency * 0.7);
     const shown = Math.floor(elapsed);
     if (shown !== elapsedShown) {
       elapsedShown = shown;
@@ -400,6 +442,12 @@ function frame(now) {
     view.showLoose(crumble, time);
   }
 
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0.0001, (now - last) / 1000));
+  last = now;
+  simulate(dt);
   view.update(dt, time);
   view.render();
 
@@ -454,10 +502,15 @@ document.addEventListener('keyup', (event) => {
 document.addEventListener('mousemove', (event) => {
   if (mode !== 'playing' || shotMode) return;
   if (document.pointerLockElement !== canvas) return;
-  // Browsers can hand the first locked event a huge delta (the distance from
-  // where the pointer was when it locked). Ignore that moment, and bound the
-  // rest so a stray event can never throw the view across the sky.
-  if (performance.now() - lockAcquiredAt < 180) return;
+  // Browsers hand the first locked event a delta measured from wherever the
+  // pointer happened to be, which can spin the view a quarter turn. Drop that
+  // one event whole, then bound every delta so a stray one cannot throw the
+  // view across the sky either.
+  if (skipFirstLook) {
+    skipFirstLook = false;
+    return;
+  }
+  if (performance.now() - lockAcquiredAt < 120) return;
   const dx = Math.max(-90, Math.min(90, event.movementX));
   const dy = Math.max(-90, Math.min(90, event.movementY));
   player.yaw -= dx * 0.0022;
@@ -497,7 +550,10 @@ canvas.addEventListener('click', () => {
   if (mode === 'playing' && !shotMode) requestLock();
 });
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas) lockAcquiredAt = performance.now();
+  if (document.pointerLockElement === canvas) {
+    lockAcquiredAt = performance.now();
+    skipFirstLook = true;
+  }
   if (mode !== 'playing' || shotMode) return;
   if (document.pointerLockElement !== canvas) pauseRun();
 });
@@ -581,7 +637,9 @@ function setUpBridgeShot() {
     const x = Math.round(rim.x + dir.x * i);
     const z = Math.round(rim.z + dir.y * i);
     if (world.isSolid(x, y, z)) continue;
-    const id = i >= steps ? EMBER : i === 5 ? CHALK : SLATE;
+    // Slate at the rock end, chalk in the middle, ember where the lease is
+    // running out: the same bridge tells you how far you are from safety.
+    const id = i >= 7 ? EMBER : i >= 4 ? CHALK : SLATE;
     world.set(x, y, z, id);
   }
 
@@ -609,16 +667,18 @@ function setUpBridgeShot() {
     view.debris.update(0.16);
   }
 
-  const standX = rim.x + 0.5 - dir.x * 1.3;
-  const standZ = rim.z + 0.5 - dir.y * 1.3;
-  const groundY = world.topAt(Math.floor(standX), Math.floor(standZ));
-  const feet = groundY !== null ? groundY + 1.02 : y + 1.02;
-  const eye = new THREE.Vector3(standX, feet + 1.62, standZ);
-  const shard = plan.target.pedestal
-    ? new THREE.Vector3(plan.target.pedestal.x + 0.5, plan.target.pedestal.y + 1.6, plan.target.pedestal.z + 0.5)
-    : new THREE.Vector3(plan.target.cx + 0.5, plan.target.top + 4, plan.target.cz + 0.5);
-  const angles = lookAngles(eye, shard);
-  player.placeAt(standX, feet, standZ, angles.yaw + 0.16, angles.pitch - 0.05);
+  // A three-quarter view from off the island: the rock you left, the span of the
+  // lease, the ember end already giving way, and the dark under all of it. A
+  // first-person eye at the rim fills the frame with the first block instead.
+  const mid = new THREE.Vector3(rim.x + 0.5 + dir.x * steps * 0.55, y + 0.9, rim.z + 0.5 + dir.y * steps * 0.55);
+  const side = new THREE.Vector2(-dir.y, dir.x);
+  const eye = new THREE.Vector3(
+    mid.x + side.x * 8.2 - dir.x * 1.5,
+    y + 5.6,
+    mid.z + side.y * 8.2 - dir.y * 1.5,
+  );
+  const angles = lookAngles(eye, new THREE.Vector3(mid.x, y - 1.6, mid.z));
+  player.placeAt(eye.x, eye.y - 1.62, eye.z, angles.yaw, angles.pitch);
   window.__shotDebug = { rim, loose: crumble.loose.size, free: plan.free, lost: lost.length, drop: plan.drop };
   crystals = 2;
   score = 800;
@@ -704,8 +764,12 @@ function setUpTitleShot() {
 /* --------------------------------- boot --------------------------------- */
 
 freshWorld();
+best = loadBest();
+hud.setBest(best);
 window.__view = view;
 window.__world = world;
+// A small, honest window onto the running game: the playtest and the screenshot
+// tool both read it rather than reaching into module internals.
 window.__game = {
   get world() {
     return world;
@@ -730,6 +794,32 @@ window.__game = {
   },
   get clock() {
     return time;
+  },
+  get blocksPlaced() {
+    return blocksPlaced;
+  },
+  get collapsed() {
+    return crumble.collapsed;
+  },
+  get best() {
+    return best;
+  },
+  get selected() {
+    return selected;
+  },
+  get input() {
+    return { ...input };
+  },
+  get elapsed() {
+    return elapsed;
+  },
+  // Deterministic clock for tools/playtest.mjs: run the simulation forward in
+  // fixed steps, with no rendering, and hand back where the run ended up.
+  advance(seconds, step = 1 / 60) {
+    const total = Math.max(0, Math.min(60, Number(seconds) || 0));
+    const fixed = Math.max(1 / 240, Math.min(0.05, Number(step) || 1 / 60));
+    for (let spent = 0; spent < total; spent += fixed) simulate(fixed);
+    return { mode, crystals, score, clock: time };
   },
 };
 

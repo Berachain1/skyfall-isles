@@ -1,6 +1,7 @@
 // First-person body: a rounded-off box that walks the voxel world, bites into
 // blocks with a ray and carries the camera through the leap.
 import * as THREE from '../vendor/three.min.js';
+import { approach } from './random.js';
 
 const HALF = 0.3;
 const HEIGHT = 1.8;
@@ -22,6 +23,12 @@ export class Player {
     this.groundGrace = 0;
     this.bob = 0;
     this.bobPhase = 0;
+    // Read once per frame by the round flow: the body reports what just happened
+    // so the game can answer with a sound and a puff of dust.
+    this.justJumped = false;
+    this.justLanded = false;
+    this.landImpact = 0;
+    this.wasGrounded = false;
     this.spawn(world);
   }
 
@@ -32,6 +39,10 @@ export class Player {
     this.groundGrace = 0;
     this.bob = 0;
     this.pitch = -0.08;
+    this.justJumped = false;
+    this.justLanded = false;
+    this.landImpact = 0;
+    this.wasGrounded = false;
   }
 
   placeAt(x, y, z, yaw, pitch) {
@@ -87,8 +98,9 @@ export class Player {
     return false;
   }
 
+  // Returns true when the move was stopped by a block.
   _moveAxis(world, axis, amount) {
-    if (amount === 0) return;
+    if (amount === 0) return false;
     this.pos.setComponent(axis, this.pos.getComponent(axis) + amount);
     const b = this.bounds();
     const x0 = Math.floor(b.minX + 1e-4);
@@ -113,10 +125,37 @@ export class Player {
             this.pos.z = amount > 0 ? z - HALF - EPS : z + 1 + HALF + EPS;
           }
           this.vel.setComponent(axis, 0);
-          return;
+          return true;
         }
       }
     }
+    return false;
+  }
+
+  // The islands' crust steps up a block at a time. Without this, every lip is a
+  // wall you have to jump; with it, a walk over broken ground stays a walk. It
+  // only fires for a single-block ledge with clear headroom and ground behind.
+  _stepUp(world, axis, amount) {
+    const dir = Math.sign(amount);
+    if (dir === 0) return false;
+    const feet = Math.floor(this.pos.y + EPS);
+    const aheadX = Math.floor(this.pos.x + (axis === 0 ? dir * (HALF + 0.05) : 0));
+    const aheadZ = Math.floor(this.pos.z + (axis === 2 ? dir * (HALF + 0.05) : 0));
+    if (!world.isSolid(aheadX, feet, aheadZ)) return false;
+    if (world.isSolid(aheadX, feet + 1, aheadZ) || world.isSolid(aheadX, feet + 2, aheadZ)) return false;
+    if (!world.isSolid(aheadX, feet - 1, aheadZ)) return false;
+    const startY = this.pos.y;
+    const startPos = this.pos.getComponent(axis);
+    this.pos.y = feet + 1 + EPS;
+    this.pos.setComponent(axis, startPos + amount);
+    if (this._collides(world)) {
+      this.pos.y = startY;
+      this.pos.setComponent(axis, startPos);
+      return false;
+    }
+    this.onGround = true;
+    this.groundGrace = 0.11;
+    return true;
   }
 
   update(dt, input, world) {
@@ -133,9 +172,12 @@ export class Player {
       dz /= len;
     }
 
+    this.justJumped = false;
+    this.justLanded = false;
+
     const speed = input.sprint ? SPRINT : WALK;
     const accel = this.onGround ? 15 : 4.5;
-    const blend = 1 - Math.exp(-accel * dt);
+    const blend = approach(dt, accel);
     this.vel.x += (dx * speed - this.vel.x) * blend;
     this.vel.z += (dz * speed - this.vel.z) * blend;
 
@@ -146,6 +188,7 @@ export class Player {
       this.vel.y = JUMP;
       this.onGround = false;
       this.groundGrace = 0;
+      this.justJumped = true;
     }
 
     this.vel.y = Math.max(TERMINAL, this.vel.y - GRAVITY * dt);
@@ -153,12 +196,25 @@ export class Player {
     const motion = Math.hypot(this.vel.x, this.vel.z) + Math.abs(this.vel.y);
     const steps = Math.max(1, Math.min(24, Math.ceil((motion * dt) / 0.14)));
     const sdt = dt / steps;
+    const fallingSpeed = Math.max(0, -this.vel.y);
     this.onGround = false;
     for (let i = 0; i < steps; i += 1) {
       this._moveAxis(world, 1, this.vel.y * sdt);
-      this._moveAxis(world, 0, this.vel.x * sdt);
-      this._moveAxis(world, 2, this.vel.z * sdt);
+      const stepX = this.vel.x * sdt;
+      const stepZ = this.vel.z * sdt;
+      const hitX = this._moveAxis(world, 0, stepX);
+      if (hitX && (this.onGround || this.groundGrace > 0)) this._stepUp(world, 0, stepX);
+      const hitZ = this._moveAxis(world, 2, stepZ);
+      if (hitZ && (this.onGround || this.groundGrace > 0)) this._stepUp(world, 2, stepZ);
     }
+
+    // A touchdown is worth a thud and a ring of dust; the harder the fall, the
+    // bigger both are.
+    if (this.onGround && !this.wasGrounded) {
+      this.justLanded = true;
+      this.landImpact = Math.min(1, fallingSpeed / 24);
+    }
+    this.wasGrounded = this.onGround;
 
     const horizontal = Math.hypot(this.vel.x, this.vel.z);
     if (this.onGround && horizontal > 0.4) {
@@ -167,6 +223,14 @@ export class Player {
     } else {
       this.bob *= Math.max(0, 1 - dt * 8);
     }
+  }
+
+  // True while the body is more than a block above anything solid: the round
+  // flow uses it to warn about a long drop without waiting for the fall.
+  overVoid(world) {
+    const x = Math.floor(this.pos.x);
+    const z = Math.floor(this.pos.z);
+    return world.topAt(x, z) === null;
   }
 
   // Amanatides & Woo voxel walk: returns the first solid block and the face it

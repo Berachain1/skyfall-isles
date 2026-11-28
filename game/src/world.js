@@ -13,6 +13,14 @@ export const SAFE_STEPS = 3;
 const XZ_OFFSET = 512;
 const Y_OFFSET = 128;
 
+// One shard per crystal isle: the run's goal, named once and imported by the
+// HUD and the round flow so the count can never drift between them.
+export const CRYSTAL_TOTAL = 6;
+
+function columnKey(x, z) {
+  return ((x + XZ_OFFSET) << 10) | (z + XZ_OFFSET);
+}
+
 export function packKey(x, y, z) {
   return ((x + XZ_OFFSET) << 20) | ((z + XZ_OFFSET) << 10) | (y + Y_OFFSET);
 }
@@ -36,8 +44,13 @@ export class World {
     this.natural = new Set();
     this.dirty = new Set();
     this.islands = [];
+    this.allIslands = [];
     this.crystals = [];
     this.spawn = { x: 0.5, y: 6, z: 0.5 };
+    // Cached highest solid block per column: the camera and the staged shots
+    // ask for it hundreds of times per rebuild, and scanning down from y = 60
+    // each time was the one hot loop in world generation.
+    this.tops = new Map();
     this.generate();
   }
 
@@ -58,6 +71,7 @@ export class World {
     } else {
       this.voxels.set(key, id);
     }
+    this.tops.delete(columnKey(x, z));
     const cx = Math.floor(x / CHUNK);
     const cy = Math.floor(y / CHUNK);
     const cz = Math.floor(z / CHUNK);
@@ -75,12 +89,28 @@ export class World {
     this.natural.add(packKey(x, y, z));
   }
 
-  // Highest solid block in a column, or null.
+  // Highest solid block in a column, or null. Cached until the column changes.
   topAt(x, z) {
+    const ck = columnKey(x, z);
+    const cached = this.tops.get(ck);
+    if (cached !== undefined) return cached;
+    let found = null;
     for (let y = 60; y >= -40; y -= 1) {
-      if (this.isSolid(x, y, z)) return y;
+      if (this.isSolid(x, y, z)) {
+        found = y;
+        break;
+      }
     }
-    return null;
+    this.tops.set(ck, found);
+    return found;
+  }
+
+  // Clear sky above a column for `height` blocks: used when dressing plazas so
+  // a plinth is never swallowed by an island's own ruins.
+  clearColumn(x, z, fromY, height) {
+    for (let y = fromY; y < fromY + height; y += 1) {
+      if (this.get(x, y, z) !== AIR) this.set(x, y, z, AIR);
+    }
   }
 
   // True when a column sits on the brittle outer rim of an island.
@@ -108,7 +138,7 @@ export class World {
     };
     specs.push(home);
 
-    const count = 6;
+    const count = CRYSTAL_TOTAL;
     const startAngle = rng.range(0, Math.PI * 2);
     for (let i = 0; i < count; i += 1) {
       const angle = startAngle + (i * Math.PI * 2) / count + rng.range(-0.13, 0.13);
@@ -158,9 +188,7 @@ export class World {
       for (let dx = -3; dx <= 3; dx += 1) {
         for (let dz = -3; dz <= 3; dz += 1) {
           if (Math.hypot(dx, dz) > 2.6) continue;
-          for (let y = base + 1; y <= base + 7; y += 1) {
-            this.set(spec.cx + dx, y, spec.cz + dz, AIR);
-          }
+          this.clearColumn(spec.cx + dx, spec.cz + dz, base + 1, 7);
         }
       }
       this.setNatural(spec.cx, base, spec.cz, CHALK);
@@ -278,6 +306,8 @@ export class World {
     }
   }
 
+  // Every island remembers whether its crust has already been broken: the
+  // outer rim is brittle, and a hole there shakes loose what is left of it.
   dressHomeIsland(home) {
     const y = this.topAt(0, 0);
     if (y === null) {
@@ -296,13 +326,17 @@ export class World {
         }
       }
     }
-
+    // Cut the landing flat rather than painting chalk over a bumpy crust: the
+    // first steps of a run should never be a one-block wall, and a level pad
+    // reads as a place someone prepared for you.
     for (let dx = -2; dx <= 2; dx += 1) {
       for (let dz = -2; dz <= 2; dz += 1) {
-        if (Math.hypot(dx, dz) > 2.3) continue;
-        const sy = this.topAt(dx, dz);
-        if (sy === null) continue;
-        this.setNatural(dx, sy, dz, CHALK);
+        if (Math.hypot(dx, dz) > 2.6) continue;
+        this.clearColumn(dx, dz, y + 1, 8);
+        for (let yy = y - 1; yy >= y - 3; yy -= 1) {
+          if (this.get(dx, yy, dz) === AIR) this.setNatural(dx, yy, dz, CHALK);
+        }
+        this.setNatural(dx, y, dz, CHALK);
       }
     }
     this.setNatural(0, y, 0, EMBER);

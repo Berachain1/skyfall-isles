@@ -33,6 +33,18 @@ export class Rng {
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 
+// Frame-rate independent easing: the share of the remaining gap to close in dt
+// seconds at a given rate. Used by every smoothed value (look, bob, shake).
+export const approach = (dt, rate) => 1 - Math.exp(-Math.max(0, rate) * Math.max(0, dt));
+
+// A short, stable hash of a small integer triple, in [0, 1). The renderer uses
+// it for per-block and per-crystal jitter that stays identical between runs.
+export function hash3(x, y, z) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 // Smooth, seeded 2D value noise in [-1, 1]: used for island silhouettes and
 // surface undulation so no two columns agree.
 export function makeNoise2D(seed) {

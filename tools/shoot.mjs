@@ -1,10 +1,21 @@
 // Dev helper: renders the staged screenshot scenes in Chromium and writes JPEGs
 // into screenshots/. Files are served from game/ by request interception, since
 // this sandboxed Chromium cannot reach a local HTTP port.
-import { readFile } from 'node:fs/promises';
+//
+//   node tools/shoot.mjs            # all four scenes
+//   node tools/shoot.mjs bridge     # just the one whose name matches
+//
+// Each capture is checked against the hand-in caps (1280x720, at most 256 KiB)
+// and re-encoded at a lower quality if it comes out too heavy, so a scene that
+// suddenly gains detail can never push the entry over the screenshot limit.
+import { readFile, mkdir, stat } from 'node:fs/promises';
 import { chromium } from '/home/annisaazzahra/.npm/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs';
 
 const ROOT = new URL('../game/', import.meta.url).pathname;
+const MAX_BYTES = 262144;
+const WIDTH = 1280;
+const HEIGHT = 720;
+
 const shotList = [
   ['1-cover.jpg', '?shot=title&seed=7731'],
   ['2-gameplay.jpg', '?shot=bridge&seed=7731'],
@@ -45,13 +56,16 @@ async function serveFromDisk(page) {
   });
 }
 
+await mkdir('screenshots', { recursive: true });
 const browser = await chromium.launch({
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
 });
 const only = process.argv[2];
+let failed = false;
+
 for (const [name, query] of shotList) {
   if (only && !name.includes(only)) continue;
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
   const errors = [];
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(`console: ${m.text()}`);
@@ -64,9 +78,23 @@ for (const [name, query] of shotList) {
   } catch {
     errors.push('scene never signalled ready');
   }
+  // One extra beat so the first frame's particles and light settle.
   await page.waitForTimeout(600);
-  await page.screenshot({ path: `screenshots/${name}`, type: 'jpeg', quality: 84 });
-  console.log(name, errors.length ? errors.slice(0, 6) : 'ok');
+
+  let quality = 84;
+  let bytes = 0;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await page.screenshot({ path: `screenshots/${name}`, type: 'jpeg', quality });
+    bytes = (await stat(`screenshots/${name}`)).size;
+    if (bytes <= MAX_BYTES) break;
+    quality -= 8;
+  }
+  const over = bytes > MAX_BYTES;
+  if (over) failed = true;
+  const tag = errors.length ? errors.slice(0, 6) : `${bytes} bytes, q${quality}`;
+  console.log(name, over ? `TOO LARGE at ${bytes} bytes` : 'ok', tag);
   await page.close();
 }
+
 await browser.close();
+if (failed) process.exitCode = 1;

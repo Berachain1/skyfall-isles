@@ -2,8 +2,20 @@
 // with a painted tile per face and per-vertex ambient occlusion baked into the
 // vertex colours, which is what gives the islands their soft carved look.
 import * as THREE from '../vendor/three.min.js';
-import { faceTile, tileRect } from './blocks.js';
+import { blockGrain, faceTile, tileRect } from './blocks.js';
 import { CHUNK, packKey } from './world.js';
+
+// The atlas never changes at run time, so each tile's UV rectangle is measured
+// once and handed out from this table on every face that uses it.
+const RECT_CACHE = new Map();
+function rectFor(tile) {
+  let rect = RECT_CACHE.get(tile);
+  if (!rect) {
+    rect = tileRect(tile);
+    RECT_CACHE.set(tile, rect);
+  }
+  return rect;
+}
 
 const FACES = [
   {
@@ -110,12 +122,13 @@ export function buildChunkGeometry(world, cx, cy, cz) {
         const z = oz + lz;
         const id = world.voxels.get(packKey(x, y, z));
         if (!id) continue;
+        const grain = blockGrain(x, y, z);
         for (const face of FACES) {
           const nx = x + face.dir[0];
           const ny = y + face.dir[1];
           const nz = z + face.dir[2];
           if (world.voxels.has(packKey(nx, ny, nz))) continue;
-          const rect = tileRect(faceTile(id, face.dir[1]));
+          const rect = rectFor(faceTile(id, face.dir[1]));
           const base = positions.length / 3;
           for (const corner of face.corners) {
             positions.push(x + corner.c[0], y + corner.c[1], z + corner.c[2]);
@@ -125,7 +138,9 @@ export function buildChunkGeometry(world, cx, cy, cz) {
               rect.v0 + corner.uv[1] * (rect.v1 - rect.v0),
             );
             const light = face.shade * vertexAO(world, x, y, z, face.dir, corner.c);
-            colors.push(light, light, light);
+            // Grain is baked into the vertex colour, so it costs no texture work
+            // and every rebuild keeps the same shade on the same voxel.
+            colors.push(light * grain, light * grain, light * grain);
           }
           indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
         }

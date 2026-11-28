@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Skyfall Isles</title>
 <style>
   :root {
@@ -89,6 +90,12 @@
 
   .hud-score { top: 22px; right: 22px; flex-direction: column; align-items: flex-end; gap: 4px; }
   .score-big { font-size: 24px; letter-spacing: 0.1em; color: #fff; }
+  .score-big.pulse { animation: scorePulse 280ms ease-out; }
+  @keyframes scorePulse {
+    0% { transform: scale(1); color: #fff; }
+    35% { transform: scale(1.14); color: #ffe0b4; }
+    100% { transform: scale(1); color: #fff; }
+  }
   .score-time { font-size: 11px; color: var(--muted); letter-spacing: 0.14em; }
 
   #loose-chip {
@@ -501,12 +508,15 @@
       <div><kbd>Shift</kbd> sprint</div>
       <div><kbd>Mouse</kbd> look</div>
       <div><kbd>L-Click</kbd> mine</div>
-      <div><kbd>R-Click</kbd> place</div>
+      <div><kbd>R-Click</kbd> build (hold)</div>
       <div><kbd>1-4</kbd> blocks</div>
       <div><kbd>Esc</kbd> pause</div>
     </div>
     <button class="btn" id="begin-btn">Enter the isles</button>
-    <p class="seed-line">world seed <span id="seed-label">—</span> · fall once and the run is over</p>
+    <p class="seed-line">
+      world seed <span id="seed-label">—</span> · best run <span data-best>—</span> ·
+      fall once and the run is over
+    </p>
   </div>
   <div class="title-credit">Skyfall Isles · a one-world voxel sandbox</div>
 </div>
@@ -530,7 +540,7 @@
       <div><span class="k">ALOFT</span><span class="v" id="lose-time">0:00</span></div>
     </div>
     <button class="btn" id="retry-btn">Rebuild the isles</button>
-    <p class="fine">Press R to try again</p>
+    <p class="fine">Press R to try again · best run <span data-best>—</span></p>
   </div>
 </div>
 
@@ -544,7 +554,7 @@
       <div><span class="k">ALOFT</span><span class="v" id="win-time">0:00</span></div>
     </div>
     <button class="btn" id="again-btn">Fly again</button>
-    <p class="fine">Press R to restart</p>
+    <p class="fine">Press R to restart · best run <span data-best>—</span></p>
   </div>
 </div>
 

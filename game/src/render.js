@@ -3,6 +3,7 @@
 import * as THREE from '../vendor/three.min.js';
 import { buildAtlasTexture } from './blocks.js';
 import { buildChunkGeometry } from './mesher.js';
+import { hash3 } from './random.js';
 import { CHUNK, chunkKey, unpackKey } from './world.js';
 
 function canvasTexture(width, height, paint) {
@@ -259,6 +260,7 @@ export class View {
     this.scene.add(this.sparks.points);
 
     this.shake = 0;
+    this.camDir = new THREE.Vector3();
     this.setupSky();
     this.setupLights();
     this.resize();
@@ -308,6 +310,11 @@ export class View {
     this.sky.renderOrder = -10;
     this.scene.add(this.sky);
 
+    // The sun, its stars and the far rocks live on a dome carried along with
+    // the eye, so they sit at infinity instead of sliding past when you walk.
+    this.skyDome = new THREE.Group();
+    this.scene.add(this.skyDome);
+
     // low sun
     const sunGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -323,7 +330,8 @@ export class View {
     sunGlow.position.set(150, 40, -250);
     sunGlow.scale.set(118, 118, 1);
     sunGlow.renderOrder = -9;
-    this.scene.add(sunGlow);
+    this.skyDome.add(sunGlow);
+    this.sunGlow = sunGlow;
 
     // faint stars still out at dusk
     const starCount = 420;
@@ -352,7 +360,7 @@ export class View {
       }),
     );
     stars.renderOrder = -8;
-    this.scene.add(stars);
+    this.skyDome.add(stars);
 
     // far silhouettes of floes sinking into the dusk, kept low and distant
     const rockMaterial = new THREE.MeshLambertMaterial({ color: 0x4d5a80, flatShading: true });
@@ -525,7 +533,9 @@ export class View {
         data,
         taken: false,
         anim: 0,
-        phase: Math.random() * Math.PI * 2,
+        // Seeded, not random: the staged screenshots and a replayed run must
+        // find every shard bobbing in exactly the same place.
+        phase: hash3(data.index, 11, 5) * Math.PI * 2,
       });
     }
   }
@@ -633,10 +643,11 @@ export class View {
     );
     this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
     this.sky.position.copy(this.camera.position);
+    this.skyDome.position.copy(this.camera.position);
     this.sunTarget.position.set(pos.x, pos.y - 6, pos.z);
     this.sun.position.set(pos.x + 46, pos.y + 62, pos.z - 34);
     // A soft fill from behind the eye so flanks turned away from the sun still read.
-    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const dir = this.camera.getWorldDirection(this.camDir);
     this.fill.position.set(pos.x - dir.x * 24, pos.y + 14, pos.z - dir.z * 24);
     this.fillTarget.position.copy(pos);
   }

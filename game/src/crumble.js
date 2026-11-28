@@ -27,6 +27,9 @@ export class Crumble {
     this.lastTick = 0;
     this.tickGap = 0.5;
     this.falling = 0;
+    // How many blocks the sky has taken this run: the end screens quote it, so
+    // the twist is scored as well as felt.
+    this.collapsed = 0;
   }
 
   // Distance (in block steps) from each solid block to the nearest natural
@@ -141,6 +144,7 @@ export class Crumble {
       this.loose.delete(key);
       this.fractured.delete(key);
       this.falling += 1;
+      this.collapsed += 1;
       this.hooks.onCrumble?.(x + 0.5, y + 0.5, z + 0.5, id, key);
     }
     this.recompute(COLLAPSE_FUSE);
@@ -151,5 +155,28 @@ export class Crumble {
     const entry = this.loose.get(key);
     if (!entry) return 0;
     return Math.max(0, Math.min(1, entry.life / entry.total));
+  }
+
+  // 0 when nothing is about to fall, 1 when the nearest loose block is a breath
+  // from letting go. Drives the creak's pitch and the HUD warning.
+  urgency() {
+    let nearest = Infinity;
+    let share = 0;
+    for (const entry of this.loose.values()) {
+      if (entry.life < nearest) nearest = entry.life;
+      share = Math.max(share, 1 - entry.life / entry.total);
+    }
+    if (!Number.isFinite(nearest)) return 0;
+    return Math.max(share, nearest < 0.6 ? 1 : 0);
+  }
+
+  // Wipe the slate for a fresh run without rebuilding the world object.
+  clear() {
+    this.loose.clear();
+    this.fractured.clear();
+    this.collapsed = 0;
+    this.falling = 0;
+    this.time = 0;
+    this.lastTick = 0;
   }
 }
